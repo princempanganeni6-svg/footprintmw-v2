@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FootprintMW</title>
+  <link rel="icon" type="image/png" href="footprint.png" />
+  <link rel="apple-touch-icon" href="footprint.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body id="top">
+
+  <!-- Main Header -->
+  <header class="site-header">
+    <div class="header-top">
+      <a href="#top" class="brand-logo" aria-label="FootprintMW Home">
+        <img src="footprint.png" alt="FootprintMW logo" class="logo-img" width="150" height="150" style="width:150px;height:150px;max-width:150px;max-height:150px;object-fit:contain;flex:0 0 150px;" />
+        <span class="logo-text">FOOTPRINT<span class="accent">MW</span></span>
+      </a>
+
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input type="text" id="searchInput" placeholder="Search sneakers, sizes..." />
+      </div>
+
+      <div class="header-actions">
+        <button id="themeToggleBtn" class="icon-btn" title="Toggle Dark/Light Mode" aria-label="Toggle theme">
+          <svg id="moonIcon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <svg id="sunIcon" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+        </button>
+
+        <button id="adminToggleBtn" class="admin-pill-btn">+ Admin</button>
+
+        <button id="cartToggleBtn" class="icon-btn cart-btn" title="Open Cart" aria-label="Open Cart">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <path d="M16 10a4 4 0 0 1-8 0"></path>
+          </svg>
+          <span id="cartCount" class="cart-badge">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Sub Navigation -->
+    <nav class="sub-nav">
+      <a href="#top" class="nav-link active" data-category="All">Home</a>
+      <button class="nav-link" data-category="All">Shop</button>
+      <span class="nav-divider"></span>
+      <button class="nav-link" data-category="Sneakers">Sneakers</button>
+      <button class="nav-link" data-category="Slides">Slides</button>
+    </nav>
+  </header>
+
+  <!-- Hero Banner -->
+  <section class="hero-banner">
+    <div class="hero-overlay"></div>
+    <div class="hero-inner">
+      <div class="hero-left">
+        <h1 class="hero-title">
+          LEAVE YOUR<br />
+          <span class="hero-outline">MARK</span>
+        </h1>
+        <p class="hero-subtitle">
+          Premium footwear designed for comfort and built for the street.
+        </p>
+        <div class="hero-ctas">
+          <button type="button" class="cta-ghost" onclick="document.querySelector('[data-category=Sneakers]').click(); document.getElementById('featured').scrollIntoView({behavior:'smooth'});">
+            Explore Sneakers
+          </button>
+        </div>
+      </div>
+
+      <div class="hero-right">
+        <div class="hero-drop-bg">
+          <span class="drop-top">NEW ARRIVAL</span>
+          <span class="drop-big">SHOES</span>
+          <span class="drop-cta-pill">ORDER NOW</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Featured Drops Section -->
+  <main id="featured" class="section-container">
+    <div class="section-header">
+      <div>
+        <span class="section-eyebrow">THIS WEEK'S</span>
+        <h2 class="section-title">Featured Drops</h2>
+      </div>
+      <button class="view-all-btn" id="viewAllBtn">View All</button>
+    </div>
+
+    <div id="productGrid" class="product-grid"></div>
+  </main>
+
+  <!-- Trust / Perks Strip -->
+  <section class="perks-section">
+    <div class="perks-grid">
+      <div class="perk-card">
+        <div class="perk-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="1" y="3" width="15" height="13"></rect>
+            <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
+            <circle cx="5.5" cy="18.5" r="2.5"></circle>
+            <circle cx="18.5" cy="18.5" r="2.5"></circle>
+          </svg>
+        </div>
+        <h3>Nationwide Delivery</h3>
+        <p>Fast dispatch across Blantyre, Zomba, Lilongwe &amp; Mzuzu</p>
+      </div>
+
+      <div class="perk-card">
+        <div class="perk-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+            <line x1="2" y1="10" x2="22" y2="10"></line>
+          </svg>
+        </div>
+        <h3>Mobile Money &amp; Bank</h3>
+        <p>Airtel Money, TNM Mpamba &amp; Bank Transfer accepted</p>
+      </div>
+
+      <div class="perk-card">
+        <div class="perk-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+          </svg>
+        </div>
+        <h3>Verified Quality</h3>
+        <p>Curated kicks inspected before every delivery</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <div class="footer-logo">
+          <img src="footprint.png" alt="FootprintMW logo" class="footer-logo-img" width="150" height="150" style="width:150px;height:150px;max-width:150px;max-height:150px;object-fit:contain;flex:0 0 150px;" />
+          FOOTPRINT<span>MW</span>
+        </div>
+        <p>Leave Your Mark.</p>
+      </div>
+
+      <div>
+        <h4>SHOP</h4>
+        <ul>
+          <li><a href="#featured" onclick="filterBy('Sneakers')">Sneakers</a></li>
+          <li><a href="#featured" onclick="filterBy('Slides')">Slides</a></li>
+        </ul>
+      </div>
+
+      <div>
+        <h4>HELP</h4>
+        <ul>
+          <li><a href="https://wa.me/265996337374" target="_blank" rel="noopener noreferrer">WhatsApp Support</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <span>&copy; 2026 FootprintMW. All rights reserved.</span>
+      <span class="made-for">&bull; Made For Malawians</span>
+    </div>
+  </footer>
+
+  <!-- Admin Modal (Auth Gate + Add / Manage Shoes) -->
+  <div id="adminModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Manage Inventory</h2>
+        <button id="closeAdminBtn" class="close-btn">&times;</button>
+      </div>
+
+      <!-- Sign-in screen (shown when logged out) -->
+      <div id="adminAuthSection">
+        <p class="checkout-note">Authorized staff access only.</p>
+        <form id="adminLoginForm" class="admin-form">
+          <input type="email" id="adminEmail" placeholder="Admin Email" autocomplete="email" required />
+          <input type="password" id="adminPassword" placeholder="Password" autocomplete="current-password" required />
+          <button type="submit" class="btn-primary full-width">Sign In to Admin</button>
+        </form>
+      </div>
+
+      <!-- Inventory dashboard (shown only when authenticated) -->
+      <div id="adminDashboardSection" class="hidden">
+        <div class="admin-session-bar">
+          <span id="adminUserLabel" class="checkout-note">Signed in</span>
+          <button type="button" id="adminLogoutBtn" class="view-all-btn">Sign Out</button>
+        </div>
+
+        <form id="productForm" class="admin-form">
+          <input type="text" id="prodName" placeholder="Shoe Name (e.g. Nike Air Force 1)" required />
+          <input type="number" id="prodPrice" placeholder="Price in MWK (e.g. 65000)" required min="1" />
+          <select id="prodCategory" required>
+            <option value="Sneakers">Sneakers</option>
+            <option value="Formal">Formal</option>
+            <option value="Running">Running</option>
+            <option value="Slides">Slides</option>
+          </select>
+          <input type="text" id="prodSizes" placeholder="Sizes (comma separated, e.g. 40, 41, 42, 43)" required />
+
+          <label class="file-upload-label">
+            <span>Upload Shoe Image (JPG/PNG/WEBP)</span>
+            <input type="file" id="prodImage" accept="image/*" required />
+          </label>
+          <img id="imagePreview" class="image-preview hidden" alt="Preview" />
+
+          <button type="submit" class="btn-primary full-width">Add Shoe to Store</button>
+        </form>
+
+        <div class="admin-list">
+          <h3>Current Products</h3>
+          <div id="adminProductList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cart Drawer -->
+  <div id="cartDrawer" class="cart-drawer hidden">
+    <div class="cart-header">
+      <h2>Your Cart</h2>
+      <button id="closeCartBtn" class="close-btn">&times;</button>
+    </div>
+
+    <div id="cartItems" class="cart-items"></div>
+
+    <div class="cart-footer">
+      <div class="cart-total">
+        <span>Total:</span>
+        <strong id="cartTotal">MK 0</strong>
+      </div>
+      <button id="openCheckoutBtn" class="btn-primary full-width">Proceed to Checkout</button>
+    </div>
+  </div>
+
+  <!-- Checkout Modal -->
+  <div id="checkoutModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Checkout</h2>
+        <button id="closeCheckoutBtn" class="close-btn">&times;</button>
+      </div>
+      <form id="checkoutForm" class="admin-form">
+        <input type="text" id="custName" placeholder="Full Name" required />
+        <input type="tel" id="custPhone" placeholder="Phone Number (e.g. 099xxxxxxx)" required />
+        <input type="text" id="custLocation" placeholder="Delivery Location (e.g. Blantyre, Zomba, Lilongwe)" required />
+        <select id="payMethod" required>
+          <option value="Airtel Money">Airtel Money</option>
+          <option value="TNM Mpamba">TNM Mpamba</option>
+          <option value="Bank Transfer">Bank Transfer</option>
+        </select>
+
+        <!-- Dynamic Payment Instructions Box -->
+        <div id="paymentDetailsBox" class="payment-details-box" aria-live="polite">
+          <div class="payment-details-header">
+            <strong id="paymentMethodTitle">Airtel Money Details</strong>
+            <button type="button" id="copyPaymentBtn" class="copy-detail-btn">Copy</button>
+          </div>
+          <div id="paymentDetailsRows" class="payment-details-rows"></div>
+        </div>
+
+        <p class="checkout-note">
+          Clicking below opens WhatsApp with your order summary pre-filled. Just hit send and attach your proof of payment screenshot in the chat.
+        </p>
+
+        <div class="checkout-summary">
+          <span>Order Total:</span>
+          <strong id="checkoutTotal">MK 0</strong>
+        </div>
+
+        <button type="submit" class="btn-primary full-width">Order &amp; Send Proof on WhatsApp</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Notification Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="script.js"></script>
+</body>
+</html>
