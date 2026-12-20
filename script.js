@@ -118,6 +118,40 @@ function getEffectivePrice(price, salePercent) {
   return Math.max(0, Math.round(base * (1 - pct / 100)));
 }
 
+// Always resolve cart item pricing against the live catalog so ended sales never linger
+function getCartItemPricing(item) {
+  const live = products.find((p) => String(p.id) === String(item.id));
+  const qty = Math.max(1, Number(item.qty || 1));
+
+  if (!live) {
+    const fallbackUnit = Number(item.price || 0);
+    return {
+      name: item.name,
+      image: item.image,
+      sizes: null,
+      price: fallbackUnit,
+      basePrice: fallbackUnit,
+      salePercent: 0,
+      lineTotal: fallbackUnit * qty,
+      isMissing: true
+    };
+  }
+
+  const salePercent = parseSalePercent(live.salePercent);
+  const unitPrice = getEffectivePrice(live.price, salePercent);
+
+  return {
+    name: live.name,
+    image: live.image,
+    sizes: live.sizes,
+    price: unitPrice,
+    basePrice: Number(live.price || 0),
+    salePercent,
+    lineTotal: unitPrice * qty,
+    isMissing: false
+  };
+}
+
 function getSavedSalesMap() {
   try {
     const raw = JSON.parse(localStorage.getItem(SALE_STORAGE_KEY));
@@ -143,7 +177,7 @@ function setSavedSalePercent(productId, salePercent) {
 }
 
 function getCartTotal() {
-  return cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0);
+  return cart.reduce((sum, item) => sum + getCartItemPricing(item).lineTotal, 0);
 }
 
 function showToast(message) {
@@ -156,7 +190,15 @@ function showToast(message) {
 
 function saveCart() {
   try {
-    localStorage.setItem("footprintmw_cart", JSON.stringify(cart));
+    const slimCart = cart.map(({ id, size, qty, name, image, price }) => ({
+      id,
+      size,
+      qty,
+      name,
+      image,
+      price
+    }));
+    localStorage.setItem("footprintmw_cart", JSON.stringify(slimCart));
   } catch (err) {
     console.error("Cart save error:", err);
   }
@@ -181,21 +223,21 @@ function saveOrderFromProducts() {
 }
 
 function applySavedOrder(rows) {
-  const savedIds = getSavedOrder();
   const hasDbOrder = rows.some((r) => typeof r.sort_order === "number");
+  if (hasDbOrder) {
+    return [...rows].sort(
+      (a, b) => (a.sort_order ?? 999999) - (b.sort_order ?? 999999)
+    );
+  }
 
+  const savedIds = getSavedOrder();
   return [...rows].sort((a, b) => {
     const idxA = savedIds.indexOf(String(a.id));
     const idxB = savedIds.indexOf(String(b.id));
-    if (idxA !== -1 || idxB !== -1) {
-      if (idxA === -1) return 1;
-      if (idxB === -1) return -1;
-      return idxA - idxB;
-    }
-    if (hasDbOrder) {
-      return (a.sort_order ?? 999999) - (b.sort_order ?? 999999);
-    }
-    return 0;
+    if (idxA === -1 && idxB === -1) return 0;
+    if (idxA === -1) return 1;
+    if (idxB === -1) return -1;
+    return idxA - idxB;
   });
 }
 
@@ -205,7 +247,11 @@ async function persistSortOrderToSupabase(orderedIds) {
       .from("sneakers")
       .update({ sort_order: i })
       .eq("id", orderedIds[i]);
-    if (error) break;
+    if (error) {
+      console.error("Sort order update failed:", error);
+      showToast("Order saved on this device only (check Supabase RLS).");
+      break;
+    }
   }
 }
 
@@ -226,10 +272,17 @@ function extractStoragePath(publicUrl) {
 }
 
 function normalizeRow(row) {
-  const salesMap = getSavedSalesMap();
+  // Trust Supabase sale_percent as source of truth; clear stale local override when DB is 0
+  const hasDbSaleCol = Object.prototype.hasOwnProperty.call(row, "sale_percent");
   const dbSale = parseSalePercent(row.sale_percent);
-  const localSale = parseSalePercent(salesMap[String(row.id)]);
-  const salePercent = dbSale > 0 ? dbSale : localSale;
+  let salePercent = dbSale;
+
+  if (!hasDbSaleCol) {
+    const salesMap = getSavedSalesMap();
+    salePercent = parseSalePercent(salesMap[String(row.id)]);
+  } else {
+    setSavedSalePercent(row.id, dbSale);
+  }
 
   return {
     id: row.id,
@@ -366,12 +419,14 @@ async function loadProducts() {
     products = [...DEFAULT_PRODUCTS];
   } else if (data && data.length > 0) {
     products = applySavedOrder(data).map(normalizeRow);
+    saveOrderFromProducts();
   } else {
     products = [...DEFAULT_PRODUCTS];
   }
 
   renderProducts();
   renderAdminList();
+  renderCart(); // Re-price any items already in the shopper's cart against live catalog
 }
 
 // Render Storefront
@@ -554,20 +609,13 @@ window.addToCart = function(productId) {
   if (!product) return;
 
   const selectedSize = $(`size-${productId}`)?.value || product.sizes[0] || "42";
-  const unitPrice = getEffectivePrice(product.price, product.salePercent);
   const existing = cart.find((item) => String(item.id) === String(productId) && item.size === selectedSize);
 
   if (existing) {
     existing.qty += 1;
-    existing.price = unitPrice;
-    existing.salePercent = product.salePercent || 0;
   } else {
     cart.push({
       id: product.id,
-      name: product.name,
-      price: unitPrice,
-      salePercent: product.salePercent || 0,
-      image: product.image,
       size: selectedSize,
       qty: 1
     });
@@ -588,10 +636,11 @@ window.updateQty = function(index, change) {
 
 window.removeFromCart = function(index) {
   if (!cart[index]) return;
-  const removed = cart.splice(index, 1)[0];
+  const pricing = getCartItemPricing(cart[index]);
+  cart.splice(index, 1);
   saveCart();
   renderCart();
-  showToast(`${removed.name} removed from cart`);
+  showToast(`${pricing.name || "Item"} removed from cart`);
 };
 
 function renderCart() {
@@ -609,13 +658,16 @@ function renderCart() {
   }
 
   cartItemsEl.innerHTML = cart.map((item, idx) => {
-    const saleTag = item.salePercent > 0 ? ` • ${formatSaleLabel(item.salePercent)}` : "";
+    const pricing = getCartItemPricing(item);
+    const saleTag = pricing.salePercent > 0
+      ? ` • <s>${formatMWK(pricing.basePrice)}</s> ${formatSaleLabel(pricing.salePercent)}`
+      : "";
     return `
       <div class="cart-item">
-        <img src="${item.image}" alt="${item.name}" />
+        <img src="${pricing.image}" alt="${pricing.name}" />
         <div class="cart-item-details">
-          <strong>${item.name}</strong><br />
-          <small style="color:var(--muted);">Size ${item.size} • ${formatMWK(item.price)}${saleTag}</small>
+          <strong>${pricing.name}</strong><br />
+          <small style="color:var(--muted);">Size ${item.size} • ${formatMWK(pricing.price)}${saleTag}</small>
           <div class="qty-controls">
             <button onclick="updateQty(${idx}, -1)">-</button>
             <span>${item.qty}</span>
@@ -746,7 +798,8 @@ $("productForm")?.addEventListener("submit", async function(e) {
       category,
       sizes: sizesText,
       price_mwk: Number($("prodPrice").value),
-      image_url: imageUrl
+      image_url: imageUrl,
+      sale_percent: salePercent
     };
 
     if (isEditing) {
@@ -757,10 +810,6 @@ $("productForm")?.addEventListener("submit", async function(e) {
       if (updateError) throw updateError;
 
       setSavedSalePercent(editingProductId, salePercent);
-      await supabase
-        .from("sneakers")
-        .update({ sale_percent: salePercent })
-        .eq("id", editingProductId);
 
       if (uploadedPath && editingStoragePath && editingStoragePath !== uploadedPath) {
         await supabase.storage.from(BUCKET_NAME).remove([editingStoragePath]);
@@ -778,10 +827,6 @@ $("productForm")?.addEventListener("submit", async function(e) {
 
       if (inserted?.id) {
         setSavedSalePercent(inserted.id, salePercent);
-        await supabase
-          .from("sneakers")
-          .update({ sale_percent: salePercent })
-          .eq("id", inserted.id);
       }
 
       showToast("Shoe added to FootprintMW!");
@@ -909,14 +954,18 @@ $("adminToggleBtn")?.addEventListener("click", async () => {
 });
 $("closeAdminBtn")?.addEventListener("click", () => adminModal?.classList.add("hidden"));
 
-$("cartToggleBtn")?.addEventListener("click", () => cartDrawer?.classList.remove("hidden"));
+$("cartToggleBtn")?.addEventListener("click", async () => {
+  await loadProducts(); // Refresh live prices/sales before opening cart
+  cartDrawer?.classList.remove("hidden");
+});
 $("closeCartBtn")?.addEventListener("click", () => cartDrawer?.classList.add("hidden"));
 
-$("openCheckoutBtn")?.addEventListener("click", () => {
+$("openCheckoutBtn")?.addEventListener("click", async () => {
   if (cart.length === 0) {
     showToast("Add a shoe to your cart first!");
     return;
   }
+  await loadProducts(); // Re-verify live prices before checkout
   if (checkoutTotalEl) checkoutTotalEl.textContent = formatMWK(getCartTotal());
   renderPaymentDetails();
   cartDrawer?.classList.add("hidden");
@@ -940,12 +989,14 @@ copyPaymentBtn?.addEventListener("click", async () => {
 });
 
 // Checkout -> Direct WhatsApp
-$("checkoutForm")?.addEventListener("submit", function(e) {
+$("checkoutForm")?.addEventListener("submit", async function(e) {
   e.preventDefault();
   if (cart.length === 0) {
     showToast("Your cart is empty.");
     return;
   }
+
+  await loadProducts(); // Final live price check before building WhatsApp order
 
   const name = $("custName").value.trim();
   const phone = $("custPhone").value.trim();
@@ -956,8 +1007,9 @@ $("checkoutForm")?.addEventListener("submit", function(e) {
   const totalFormatted = formatMWK(getCartTotal());
 
   const itemsList = cart.map((item) => {
-    const saleNote = item.salePercent > 0 ? ` [${formatSaleLabel(item.salePercent)}]` : "";
-    return `• ${item.name} (Size ${item.size}) x${item.qty}${saleNote} - ${formatMWK(item.price * item.qty)}`;
+    const pricing = getCartItemPricing(item);
+    const saleNote = pricing.salePercent > 0 ? ` [${formatSaleLabel(pricing.salePercent)}]` : "";
+    return `• ${pricing.name} (Size ${item.size}) x${item.qty}${saleNote} - ${formatMWK(pricing.lineTotal)}`;
   }).join("\n");
 
   const message =
