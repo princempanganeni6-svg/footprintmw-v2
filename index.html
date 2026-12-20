@@ -209,6 +209,7 @@
         <form id="productForm" class="admin-form">
           <input type="text" id="prodName" placeholder="Shoe Name (e.g. Nike Air Force 1)" required />
           <input type="number" id="prodPrice" placeholder="Price in MWK (e.g. 65000)" required min="1" />
+          <input type="text" id="prodSale" placeholder="Sale % (optional, e.g. 10%)" inputmode="decimal" />
           <select id="prodCategory" required>
             <option value="Sneakers">Sneakers</option>
             <option value="Formal">Formal</option>
@@ -224,6 +225,7 @@
           <img id="imagePreview" class="image-preview hidden" alt="Preview" />
 
           <button type="submit" class="btn-primary full-width">Add Shoe to Store</button>
+          <button type="button" id="cancelEditBtn" class="btn-secondary full-width hidden">Cancel Edit</button>
         </form>
 
         <div class="admin-list">

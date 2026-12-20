@@ -7,6 +7,8 @@ const WHATSAPP_NUMBER = "265996337374";
 const SUPABASE_URL = "https://lgvwlqxqamihtfaxvbkm.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_JLb2qngqCXO1gVxKfSK7Mg_ulwTYA0K";
 const BUCKET_NAME = "sneaker-images";
+const ORDER_STORAGE_KEY = "footprintmw_product_order";
+const SALE_STORAGE_KEY = "footprintmw_product_sales";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
@@ -43,6 +45,7 @@ const DEFAULT_PRODUCTS = [
     id: "default-af1",
     name: "Air Force 1 Low",
     price: 65000,
+    salePercent: 0,
     category: "Sneakers",
     sizes: ["40", "41", "42", "43", "44"],
     image: "https://via.placeholder.com/500x500/eef0f3/111827?text=Upload+Image+in+Admin",
@@ -56,6 +59,14 @@ let currentCategory = "All";
 let searchQuery = "";
 let selectedImageFile = null;
 let currentSession = null;
+
+// Edit mode state
+let editingProductId = null;
+let editingStoragePath = null;
+let editingImageUrl = null;
+
+// Drag-sort state
+let draggedProductId = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -85,6 +96,52 @@ function formatMWK(amount) {
   return `MK ${Number(amount || 0).toLocaleString()}`;
 }
 
+function parseSalePercent(raw) {
+  if (raw === null || raw === undefined || raw === "") return 0;
+  const cleaned = String(raw).replace("%", "").trim();
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(99, Math.round(num * 100) / 100);
+}
+
+function formatSaleLabel(salePercent) {
+  const pct = Number(salePercent || 0);
+  if (pct <= 0) return "";
+  const displayPct = Number.isInteger(pct) ? pct : pct.toFixed(1).replace(/\.0$/, "");
+  return `ON ${displayPct}% SALE`;
+}
+
+function getEffectivePrice(price, salePercent) {
+  const base = Number(price || 0);
+  const pct = parseSalePercent(salePercent);
+  if (pct <= 0) return base;
+  return Math.max(0, Math.round(base * (1 - pct / 100)));
+}
+
+function getSavedSalesMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SALE_STORAGE_KEY));
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function setSavedSalePercent(productId, salePercent) {
+  const map = getSavedSalesMap();
+  const pct = parseSalePercent(salePercent);
+  if (pct > 0) {
+    map[String(productId)] = pct;
+  } else {
+    delete map[String(productId)];
+  }
+  try {
+    localStorage.setItem(SALE_STORAGE_KEY, JSON.stringify(map));
+  } catch (err) {
+    console.error("Sale save error:", err);
+  }
+}
+
 function getCartTotal() {
   return cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0);
 }
@@ -105,6 +162,53 @@ function saveCart() {
   }
 }
 
+function getSavedOrder() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ORDER_STORAGE_KEY));
+    return Array.isArray(raw) ? raw.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOrderFromProducts() {
+  const ids = products.filter((p) => !p.isDefault).map((p) => String(p.id));
+  try {
+    localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(ids));
+  } catch (err) {
+    console.error("Order save error:", err);
+  }
+}
+
+function applySavedOrder(rows) {
+  const savedIds = getSavedOrder();
+  const hasDbOrder = rows.some((r) => typeof r.sort_order === "number");
+
+  return [...rows].sort((a, b) => {
+    const idxA = savedIds.indexOf(String(a.id));
+    const idxB = savedIds.indexOf(String(b.id));
+    if (idxA !== -1 || idxB !== -1) {
+      if (idxA === -1) return 1;
+      if (idxB === -1) return -1;
+      return idxA - idxB;
+    }
+    if (hasDbOrder) {
+      return (a.sort_order ?? 999999) - (b.sort_order ?? 999999);
+    }
+    return 0;
+  });
+}
+
+async function persistSortOrderToSupabase(orderedIds) {
+  for (let i = 0; i < orderedIds.length; i++) {
+    const { error } = await supabase
+      .from("sneakers")
+      .update({ sort_order: i })
+      .eq("id", orderedIds[i]);
+    if (error) break;
+  }
+}
+
 function parseSizes(rawSizes) {
   if (Array.isArray(rawSizes)) return rawSizes.filter(Boolean);
   if (typeof rawSizes === "string") {
@@ -122,10 +226,16 @@ function extractStoragePath(publicUrl) {
 }
 
 function normalizeRow(row) {
+  const salesMap = getSavedSalesMap();
+  const dbSale = parseSalePercent(row.sale_percent);
+  const localSale = parseSalePercent(salesMap[String(row.id)]);
+  const salePercent = dbSale > 0 ? dbSale : localSale;
+
   return {
     id: row.id,
     name: row.name,
     price: Number(row.price_mwk ?? row.price ?? 0),
+    salePercent,
     category: row.category || row.brand || "Sneakers",
     sizes: parseSizes(row.sizes),
     image: row.image_url || DEFAULT_PRODUCTS[0].image,
@@ -153,6 +263,64 @@ function renderPaymentDetails() {
   }
 }
 
+function resetProductForm() {
+  const form = $("productForm");
+  if (!form) return;
+
+  form.reset();
+  if ($("prodSale")) $("prodSale").value = "";
+  editingProductId = null;
+  editingStoragePath = null;
+  editingImageUrl = null;
+  selectedImageFile = null;
+
+  if ($("prodImage")) $("prodImage").required = true;
+  if (imagePreview) {
+    imagePreview.src = "";
+    imagePreview.classList.add("hidden");
+  }
+
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.textContent = "Add Shoe to Store";
+  $("cancelEditBtn")?.classList.add("hidden");
+}
+
+window.startEditProduct = async function(productId) {
+  if (!(await ensureAdminSession())) return;
+
+  const target = products.find((p) => String(p.id) === String(productId));
+  if (!target || target.isDefault) return;
+
+  editingProductId = target.id;
+  editingStoragePath = target.storagePath || null;
+  editingImageUrl = target.image || null;
+  selectedImageFile = null;
+
+  $("prodName").value = target.name;
+  $("prodPrice").value = target.price;
+  if ($("prodSale")) {
+    $("prodSale").value = target.salePercent > 0 ? `${target.salePercent}%` : "";
+  }
+  $("prodCategory").value = target.category;
+  $("prodSizes").value = target.sizes.join(", ");
+
+  if ($("prodImage")) {
+    $("prodImage").value = "";
+    $("prodImage").required = false;
+  }
+
+  if (imagePreview && target.image) {
+    imagePreview.src = target.image;
+    imagePreview.classList.remove("hidden");
+  }
+
+  const submitBtn = $("productForm")?.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.textContent = "Update Shoe";
+  $("cancelEditBtn")?.classList.remove("hidden");
+
+  $("productForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+};
+
 // Auth UI sync
 function syncAdminAuthUI(session) {
   currentSession = session || null;
@@ -169,6 +337,8 @@ function syncAdminAuthUI(session) {
 
   if (isAuthed) {
     renderAdminList();
+  } else {
+    resetProductForm();
   }
 }
 
@@ -195,7 +365,7 @@ async function loadProducts() {
     showToast("Could not load inventory from Supabase.");
     products = [...DEFAULT_PRODUCTS];
   } else if (data && data.length > 0) {
-    products = data.map(normalizeRow);
+    products = applySavedOrder(data).map(normalizeRow);
   } else {
     products = [...DEFAULT_PRODUCTS];
   }
@@ -224,25 +394,37 @@ function renderProducts() {
     return;
   }
 
-  productGrid.innerHTML = filtered.map((p) => `
-    <div class="card">
-      <div class="card-image-box">
-        <span class="badge-new">NEW</span>
-        <img src="${p.image}" alt="${p.name}" />
-        <button class="card-hover-cta" onclick="addToCart('${p.id}')">Add to Cart</button>
+  productGrid.innerHTML = filtered.map((p) => {
+    const onSale = p.salePercent > 0;
+    const finalPrice = getEffectivePrice(p.price, p.salePercent);
+    const saleBadge = onSale
+      ? `<span class="badge-sale">${formatSaleLabel(p.salePercent)}</span>`
+      : "";
+    const priceHtml = onSale
+      ? `<span class="price-stack"><span class="card-price-old">${formatMWK(p.price)}</span><span class="card-price">${formatMWK(finalPrice)}</span></span>`
+      : `<div class="card-price">${formatMWK(p.price)}</div>`;
+
+    return `
+      <div class="card">
+        <div class="card-image-box">
+          <span class="badge-new">NEW</span>
+          ${saleBadge}
+          <img src="${p.image}" alt="${p.name}" />
+          <button class="card-hover-cta" onclick="addToCart('${p.id}')">Add to Cart</button>
+        </div>
+        <div class="card-row">
+          <div class="card-title">${p.name}</div>
+          ${priceHtml}
+        </div>
+        <div class="card-meta">
+          <span class="card-category">${p.category}</span>
+          <select class="size-select" id="size-${p.id}">
+            ${p.sizes.map((s) => `<option value="${s}">Size ${s}</option>`).join("")}
+          </select>
+        </div>
       </div>
-      <div class="card-row">
-        <div class="card-title">${p.name}</div>
-        <div class="card-price">${formatMWK(p.price)}</div>
-      </div>
-      <div class="card-meta">
-        <span class="card-category">${p.category}</span>
-        <select class="size-select" id="size-${p.id}">
-          ${p.sizes.map((s) => `<option value="${s}">Size ${s}</option>`).join("")}
-        </select>
-      </div>
-    </div>
-  `).join("");
+    `;
+  }).join("");
 }
 
 window.filterBy = function(category) {
@@ -253,7 +435,7 @@ window.filterBy = function(category) {
   renderProducts();
 };
 
-// Render Admin List
+// Render Admin List + Drag-and-Drop Reordering
 function renderAdminList() {
   if (!adminProductList) return;
   if (!currentSession?.user) {
@@ -268,18 +450,102 @@ function renderAdminList() {
     return;
   }
 
-  adminProductList.innerHTML = realProducts.map((p) => `
-    <div class="admin-item">
-      <div class="admin-item-info">
-        <img src="${p.image}" alt="${p.name}" />
-        <div>
-          <strong>${p.name}</strong><br />
-          <small style="color:var(--muted);">${formatMWK(p.price)} • ${p.category} • Sizes: ${p.sizes.join(", ")}</small>
+  adminProductList.innerHTML = realProducts.map((p) => {
+    const onSale = p.salePercent > 0;
+    const finalPrice = getEffectivePrice(p.price, p.salePercent);
+    const priceSummary = onSale
+      ? `<s>${formatMWK(p.price)}</s> <strong>${formatMWK(finalPrice)}</strong> (${formatSaleLabel(p.salePercent)})`
+      : formatMWK(p.price);
+
+    return `
+      <div class="admin-item" draggable="true" data-id="${p.id}">
+        <div class="admin-item-info">
+          <button type="button" class="drag-handle" title="Drag to reorder" aria-label="Drag to reorder">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="4" y1="9" x2="20" y2="9"></line>
+              <line x1="4" y1="15" x2="20" y2="15"></line>
+            </svg>
+          </button>
+          <img src="${p.image}" alt="${p.name}" />
+          <div>
+            <strong>${p.name}</strong><br />
+            <small style="color:var(--muted);">${priceSummary} • ${p.category} • Sizes: ${p.sizes.join(", ")}</small>
+          </div>
+        </div>
+        <div class="admin-item-actions">
+          <button type="button" class="btn-secondary btn-sm" onclick="startEditProduct('${p.id}')">Edit</button>
+          <button type="button" class="btn-danger" onclick="deleteProduct('${p.id}')">Delete</button>
         </div>
       </div>
-      <button class="btn-danger" onclick="deleteProduct('${p.id}')">Delete</button>
-    </div>
-  `).join("");
+    `;
+  }).join("");
+
+  bindAdminDragSort();
+}
+
+function bindAdminDragSort() {
+  if (!adminProductList) return;
+
+  const clearIndicators = () => {
+    adminProductList.querySelectorAll(".admin-item").forEach((el) => {
+      el.classList.remove("dragging", "drag-over");
+    });
+  };
+
+  adminProductList.querySelectorAll(".admin-item").forEach((item) => {
+    item.addEventListener("dragstart", (e) => {
+      draggedProductId = item.dataset.id;
+      item.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", draggedProductId);
+      }
+    });
+
+    item.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (item.dataset.id !== draggedProductId) {
+        item.classList.add("drag-over");
+      }
+    });
+
+    item.addEventListener("dragleave", () => {
+      item.classList.remove("drag-over");
+    });
+
+    item.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const targetId = item.dataset.id;
+      const sourceId = draggedProductId || e.dataTransfer?.getData("text/plain");
+      clearIndicators();
+      draggedProductId = null;
+
+      if (!sourceId || !targetId || sourceId === targetId) return;
+
+      const realProducts = products.filter((p) => !p.isDefault);
+      const fromIdx = realProducts.findIndex((p) => String(p.id) === String(sourceId));
+      const toIdx = realProducts.findIndex((p) => String(p.id) === String(targetId));
+      if (fromIdx === -1 || toIdx === -1) return;
+
+      const [moved] = realProducts.splice(fromIdx, 1);
+      realProducts.splice(toIdx, 0, moved);
+
+      const defaults = products.filter((p) => p.isDefault);
+      products = [...realProducts, ...defaults];
+
+      saveOrderFromProducts();
+      renderProducts();
+      renderAdminList();
+      showToast("Product order updated");
+
+      await persistSortOrderToSupabase(realProducts.map((p) => p.id));
+    });
+
+    item.addEventListener("dragend", () => {
+      draggedProductId = null;
+      clearIndicators();
+    });
+  });
 }
 
 // Cart Functions
@@ -288,15 +554,19 @@ window.addToCart = function(productId) {
   if (!product) return;
 
   const selectedSize = $(`size-${productId}`)?.value || product.sizes[0] || "42";
+  const unitPrice = getEffectivePrice(product.price, product.salePercent);
   const existing = cart.find((item) => String(item.id) === String(productId) && item.size === selectedSize);
 
   if (existing) {
     existing.qty += 1;
+    existing.price = unitPrice;
+    existing.salePercent = product.salePercent || 0;
   } else {
     cart.push({
       id: product.id,
       name: product.name,
-      price: product.price,
+      price: unitPrice,
+      salePercent: product.salePercent || 0,
       image: product.image,
       size: selectedSize,
       qty: 1
@@ -338,29 +608,32 @@ function renderCart() {
     return;
   }
 
-  cartItemsEl.innerHTML = cart.map((item, idx) => `
-    <div class="cart-item">
-      <img src="${item.image}" alt="${item.name}" />
-      <div class="cart-item-details">
-        <strong>${item.name}</strong><br />
-        <small style="color:var(--muted);">Size ${item.size} • ${formatMWK(item.price)}</small>
-        <div class="qty-controls">
-          <button onclick="updateQty(${idx}, -1)">-</button>
-          <span>${item.qty}</span>
-          <button onclick="updateQty(${idx}, 1)">+</button>
+  cartItemsEl.innerHTML = cart.map((item, idx) => {
+    const saleTag = item.salePercent > 0 ? ` • ${formatSaleLabel(item.salePercent)}` : "";
+    return `
+      <div class="cart-item">
+        <img src="${item.image}" alt="${item.name}" />
+        <div class="cart-item-details">
+          <strong>${item.name}</strong><br />
+          <small style="color:var(--muted);">Size ${item.size} • ${formatMWK(item.price)}${saleTag}</small>
+          <div class="qty-controls">
+            <button onclick="updateQty(${idx}, -1)">-</button>
+            <span>${item.qty}</span>
+            <button onclick="updateQty(${idx}, 1)">+</button>
+          </div>
         </div>
+        <button class="remove-item-btn" onclick="removeFromCart(${idx})" title="Remove item" aria-label="Remove item">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6"></path>
+            <path d="M14 11v6"></path>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+          </svg>
+        </button>
       </div>
-      <button class="remove-item-btn" onclick="removeFromCart(${idx})" title="Remove item" aria-label="Remove item">
-        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-          <path d="M10 11v6"></path>
-          <path d="M14 11v6"></path>
-          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
-        </svg>
-      </button>
-    </div>
-  `).join("");
+    `;
+  }).join("");
 }
 
 // Delete Product (Supabase DB + Storage cleanup, authenticated only)
@@ -384,6 +657,12 @@ window.deleteProduct = async function(productId) {
     await supabase.storage.from(BUCKET_NAME).remove([target.storagePath]);
   }
 
+  setSavedSalePercent(productId, 0);
+
+  if (String(editingProductId) === String(productId)) {
+    resetProductForm();
+  }
+
   cart = cart.filter((item) => String(item.id) !== String(productId));
   saveCart();
   renderCart();
@@ -396,7 +675,12 @@ $("prodImage")?.addEventListener("change", function(e) {
   const file = e.target.files?.[0];
   selectedImageFile = file || null;
   if (!file) {
-    imagePreview?.classList.add("hidden");
+    if (editingProductId && editingImageUrl && imagePreview) {
+      imagePreview.src = editingImageUrl;
+      imagePreview.classList.remove("hidden");
+    } else {
+      imagePreview?.classList.add("hidden");
+    }
     return;
   }
   if (imagePreview) {
@@ -405,12 +689,19 @@ $("prodImage")?.addEventListener("change", function(e) {
   }
 });
 
-// Add Product Form -> Upload to Storage + Insert into public.sneakers
+// Cancel Edit
+$("cancelEditBtn")?.addEventListener("click", () => {
+  resetProductForm();
+  showToast("Edit cancelled");
+});
+
+// Add / Update Product Form -> Supabase Storage + public.sneakers
 $("productForm")?.addEventListener("submit", async function(e) {
   e.preventDefault();
   if (!(await ensureAdminSession())) return;
 
-  if (!selectedImageFile) {
+  const isEditing = editingProductId !== null;
+  if (!isEditing && !selectedImageFile) {
     alert("Please upload a shoe image.");
     return;
   }
@@ -418,27 +709,36 @@ $("productForm")?.addEventListener("submit", async function(e) {
   const submitBtn = this.querySelector('button[type="submit"]');
   if (submitBtn) {
     submitBtn.disabled = true;
-    submitBtn.textContent = "Uploading...";
+    submitBtn.textContent = isEditing ? "Updating..." : "Uploading...";
   }
 
   try {
-    const ext = (selectedImageFile.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const filePath = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext || "jpg"}`;
+    let imageUrl = editingImageUrl;
+    let uploadedPath = null;
 
-    const { error: uploadError } = await supabase.storage
-      .from(BUCKET_NAME)
-      .upload(filePath, selectedImageFile, {
-        cacheControl: "3600",
-        upsert: false
-      });
-    if (uploadError) throw uploadError;
+    if (selectedImageFile) {
+      const ext = (selectedImageFile.name.split(".").pop() || "jpg")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+      uploadedPath = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext || "jpg"}`;
 
-    const { data: urlData } = supabase.storage
-      .from(BUCKET_NAME)
-      .getPublicUrl(filePath);
+      const { error: uploadError } = await supabase.storage
+        .from(BUCKET_NAME)
+        .upload(uploadedPath, selectedImageFile, {
+          cacheControl: "3600",
+          upsert: false
+        });
+      if (uploadError) throw uploadError;
+
+      const { data: urlData } = supabase.storage
+        .from(BUCKET_NAME)
+        .getPublicUrl(uploadedPath);
+      imageUrl = urlData.publicUrl;
+    }
 
     const category = $("prodCategory").value;
     const sizesText = $("prodSizes").value.trim();
+    const salePercent = parseSalePercent($("prodSale")?.value);
 
     const payload = {
       name: $("prodName").value.trim(),
@@ -446,27 +746,56 @@ $("productForm")?.addEventListener("submit", async function(e) {
       category,
       sizes: sizesText,
       price_mwk: Number($("prodPrice").value),
-      stock: 1,
-      image_url: urlData.publicUrl
+      image_url: imageUrl
     };
 
-    const { error: insertError } = await supabase
-      .from("sneakers")
-      .insert(payload);
-    if (insertError) throw insertError;
+    if (isEditing) {
+      const { error: updateError } = await supabase
+        .from("sneakers")
+        .update(payload)
+        .eq("id", editingProductId);
+      if (updateError) throw updateError;
 
-    this.reset();
-    selectedImageFile = null;
-    imagePreview?.classList.add("hidden");
+      setSavedSalePercent(editingProductId, salePercent);
+      await supabase
+        .from("sneakers")
+        .update({ sale_percent: salePercent })
+        .eq("id", editingProductId);
+
+      if (uploadedPath && editingStoragePath && editingStoragePath !== uploadedPath) {
+        await supabase.storage.from(BUCKET_NAME).remove([editingStoragePath]);
+      }
+
+      showToast(salePercent > 0 ? `Updated with ${formatSaleLabel(salePercent)}` : "Shoe updated!");
+    } else {
+      const nextSortOrder = products.filter((p) => !p.isDefault).length;
+      const { data: inserted, error: insertError } = await supabase
+        .from("sneakers")
+        .insert({ ...payload, stock: 1, sort_order: nextSortOrder })
+        .select()
+        .single();
+      if (insertError) throw insertError;
+
+      if (inserted?.id) {
+        setSavedSalePercent(inserted.id, salePercent);
+        await supabase
+          .from("sneakers")
+          .update({ sale_percent: salePercent })
+          .eq("id", inserted.id);
+      }
+
+      showToast("Shoe added to FootprintMW!");
+    }
+
+    resetProductForm();
     await loadProducts();
-    showToast("Shoe added to FootprintMW!");
   } catch (err) {
-    console.error("Add product error:", err);
-    showToast(err.message || "Upload failed. Check console.");
+    console.error("Save product error:", err);
+    showToast(err.message || "Save failed. Check console.");
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.textContent = "Add Shoe to Store";
+      submitBtn.textContent = editingProductId !== null ? "Update Shoe" : "Add Shoe to Store";
     }
   }
 });
@@ -508,6 +837,7 @@ $("adminLogoutBtn")?.addEventListener("click", async () => {
     showToast(error.message || "Could not sign out.");
     return;
   }
+  resetProductForm();
   syncAdminAuthUI(null);
   adminModal?.classList.add("hidden");
   showToast("Signed out");
@@ -625,9 +955,10 @@ $("checkoutForm")?.addEventListener("submit", function(e) {
   const orderRef = "FPMW-" + Math.floor(1000 + Math.random() * 9000);
   const totalFormatted = formatMWK(getCartTotal());
 
-  const itemsList = cart.map((item) =>
-    `• ${item.name} (Size ${item.size}) x${item.qty} - ${formatMWK(item.price * item.qty)}`
-  ).join("\n");
+  const itemsList = cart.map((item) => {
+    const saleNote = item.salePercent > 0 ? ` [${formatSaleLabel(item.salePercent)}]` : "";
+    return `• ${item.name} (Size ${item.size}) x${item.qty}${saleNote} - ${formatMWK(item.price * item.qty)}`;
+  }).join("\n");
 
   const message =
     `*NEW ORDER - FOOTPRINTMW*\n` +
