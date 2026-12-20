@@ -59,6 +59,7 @@ let currentCategory = "All";
 let searchQuery = "";
 let selectedImageFile = null;
 let currentSession = null;
+let hasLoadedRealCatalog = false;
 
 // Edit mode state
 let editingProductId = null;
@@ -78,6 +79,7 @@ const $ = (id) => document.getElementById(id);
 const productGrid = $("productGrid");
 const adminProductList = $("adminProductList");
 const cartItemsEl = $("cartItems");
+const cartNoticeEl = $("cartNotice");
 const cartCountEl = $("cartCount");
 const cartTotalEl = $("cartTotal");
 const checkoutTotalEl = $("checkoutTotal");
@@ -129,15 +131,14 @@ function getCartItemPricing(item) {
   const qty = Math.max(1, Number(item.qty || 1));
 
   if (!live) {
-    const fallbackUnit = Number(item.price || 0);
     return {
-      name: item.name,
-      image: item.image,
+      name: item.name || "Unavailable shoe",
+      image: item.image || DEFAULT_PRODUCTS[0].image,
       sizes: null,
-      price: fallbackUnit,
-      basePrice: fallbackUnit,
+      price: 0,
+      basePrice: 0,
       salePercent: 0,
-      lineTotal: fallbackUnit * qty,
+      lineTotal: 0,
       isMissing: true
     };
   }
@@ -155,6 +156,10 @@ function getCartItemPricing(item) {
     lineTotal: unitPrice * qty,
     isMissing: false
   };
+}
+
+function hasUnavailableCartItems() {
+  return cart.some((item) => getCartItemPricing(item).isMissing);
 }
 
 function getSavedSalesMap() {
@@ -431,9 +436,11 @@ async function loadProducts() {
       products = [...DEFAULT_PRODUCTS];
     } else if (data && data.length > 0) {
       products = applySavedOrder(data).map(normalizeRow);
+      hasLoadedRealCatalog = true;
       saveOrderFromProducts();
     } else {
       products = [...DEFAULT_PRODUCTS];
+      hasLoadedRealCatalog = true;
     }
 
     renderProducts();
@@ -672,10 +679,24 @@ window.removeFromCart = function(index) {
 function renderCart() {
   const totalCount = cart.reduce((sum, item) => sum + item.qty, 0);
   const totalFormatted = formatMWK(getCartTotal());
+  const hasMissing = hasLoadedRealCatalog && hasUnavailableCartItems();
+  const checkoutBtn = $("openCheckoutBtn");
 
   if (cartCountEl) cartCountEl.textContent = totalCount;
   if (cartTotalEl) cartTotalEl.textContent = totalFormatted;
   if (checkoutTotalEl) checkoutTotalEl.textContent = totalFormatted;
+  if (checkoutBtn) checkoutBtn.disabled = cart.length === 0 || hasMissing;
+
+  if (cartNoticeEl) {
+    if (hasMissing) {
+      cartNoticeEl.textContent = "One or more shoes in your cart were removed or are unavailable. Remove them before checkout.";
+      cartNoticeEl.classList.remove("hidden");
+    } else {
+      cartNoticeEl.textContent = "";
+      cartNoticeEl.classList.add("hidden");
+    }
+  }
+
   if (!cartItemsEl) return;
 
   if (cart.length === 0) {
@@ -685,19 +706,27 @@ function renderCart() {
 
   cartItemsEl.innerHTML = cart.map((item, idx) => {
     const pricing = getCartItemPricing(item);
-    const saleTag = pricing.salePercent > 0
-      ? ` • <s>${formatMWK(pricing.basePrice)}</s> ${formatSaleLabel(pricing.salePercent)}`
-      : "";
+    const isMissing = hasLoadedRealCatalog && pricing.isMissing;
+    const metaText = isMissing
+      ? `Size ${item.size} • Removed / unavailable`
+      : `Size ${item.size} • ${formatMWK(pricing.price)}${
+          pricing.salePercent > 0
+            ? ` • <s>${formatMWK(pricing.basePrice)}</s> ${formatSaleLabel(pricing.salePercent)}`
+            : ""
+        }`;
+    const safeImage = isMissing ? DEFAULT_PRODUCTS[0].image : pricing.image;
+    const safeName = isMissing ? "Unavailable shoe" : pricing.name;
+
     return `
-      <div class="cart-item">
-        <img src="${pricing.image}" alt="${pricing.name}" />
+      <div class="cart-item ${isMissing ? "cart-item-missing" : ""}">
+        <img src="${safeImage}" alt="${safeName}" />
         <div class="cart-item-details">
-          <strong>${pricing.name}</strong><br />
-          <small style="color:var(--muted);">Size ${item.size} • ${formatMWK(pricing.price)}${saleTag}</small>
+          <strong>${safeName}</strong><br />
+          <small style="color:var(--muted);">${metaText}</small>
           <div class="qty-controls">
-            <button onclick="updateQty(${idx}, -1)">-</button>
+            <button onclick="updateQty(${idx}, -1)" ${isMissing ? "disabled" : ""}>-</button>
             <span>${item.qty}</span>
-            <button onclick="updateQty(${idx}, 1)">+</button>
+            <button onclick="updateQty(${idx}, 1)" ${isMissing ? "disabled" : ""}>+</button>
           </div>
         </div>
         <button class="remove-item-btn" onclick="removeFromCart(${idx})" title="Remove item" aria-label="Remove item">
@@ -992,6 +1021,11 @@ $("openCheckoutBtn")?.addEventListener("click", async () => {
     return;
   }
   await loadProducts(); // Re-verify live prices before checkout
+  if (hasUnavailableCartItems()) {
+    showToast("Remove unavailable shoes from your cart before checkout.");
+    cartDrawer?.classList.remove("hidden");
+    return;
+  }
   if (checkoutTotalEl) checkoutTotalEl.textContent = formatMWK(getCartTotal());
   renderPaymentDetails();
   cartDrawer?.classList.add("hidden");
@@ -1023,6 +1057,12 @@ $("checkoutForm")?.addEventListener("submit", async function(e) {
   }
 
   await loadProducts(); // Final live price check before building WhatsApp order
+  if (hasUnavailableCartItems()) {
+    showToast("Remove unavailable shoes from your cart before checkout.");
+    checkoutModal?.classList.add("hidden");
+    cartDrawer?.classList.remove("hidden");
+    return;
+  }
 
   const name = $("custName").value.trim();
   const phone = $("custPhone").value.trim();
