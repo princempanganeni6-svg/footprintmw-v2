@@ -68,6 +68,11 @@ let editingImageUrl = null;
 // Drag-sort state
 let draggedProductId = null;
 
+// Realtime sync state
+let realtimeRefreshTimer = null;
+let isLoadingProducts = false;
+let pendingCatalogReload = false;
+
 const $ = (id) => document.getElementById(id);
 
 const productGrid = $("productGrid");
@@ -408,25 +413,46 @@ async function ensureAdminSession() {
 
 // Load products from Supabase
 async function loadProducts() {
-  const { data, error } = await supabase
-    .from("sneakers")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    console.error("Supabase load error:", error);
-    showToast("Could not load inventory from Supabase.");
-    products = [...DEFAULT_PRODUCTS];
-  } else if (data && data.length > 0) {
-    products = applySavedOrder(data).map(normalizeRow);
-    saveOrderFromProducts();
-  } else {
-    products = [...DEFAULT_PRODUCTS];
+  if (isLoadingProducts) {
+    pendingCatalogReload = true;
+    return;
   }
+  isLoadingProducts = true;
 
-  renderProducts();
-  renderAdminList();
-  renderCart(); // Re-price any items already in the shopper's cart against live catalog
+  try {
+    const { data, error } = await supabase
+      .from("sneakers")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("Supabase load error:", error);
+      showToast("Could not load inventory from Supabase.");
+      products = [...DEFAULT_PRODUCTS];
+    } else if (data && data.length > 0) {
+      products = applySavedOrder(data).map(normalizeRow);
+      saveOrderFromProducts();
+    } else {
+      products = [...DEFAULT_PRODUCTS];
+    }
+
+    renderProducts();
+    renderAdminList();
+    renderCart(); // Re-price any items already in the shopper's cart against live catalog
+  } finally {
+    isLoadingProducts = false;
+    if (pendingCatalogReload) {
+      pendingCatalogReload = false;
+      loadProducts();
+    }
+  }
+}
+
+function scheduleLiveCatalogSync() {
+  clearTimeout(realtimeRefreshTimer);
+  realtimeRefreshTimer = setTimeout(() => {
+    loadProducts();
+  }, 350);
 }
 
 // Render Storefront
@@ -1048,4 +1074,23 @@ supabase.auth.onAuthStateChange((_event, nextSession) => {
 
 renderCart();
 renderPaymentDetails();
-loadProducts();
+await loadProducts();
+
+// Push admin inserts, edits, deletes, and sort_order changes to connected devices
+supabase
+  .channel("footprintmw-sneakers-live")
+  .on(
+    "postgres_changes",
+    { event: "*", schema: "public", table: "sneakers" },
+    () => {
+      scheduleLiveCatalogSync();
+    }
+  )
+  .subscribe();
+
+// Catch up phones that suspended WebSockets while locked or backgrounded
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    scheduleLiveCatalogSync();
+  }
+});
