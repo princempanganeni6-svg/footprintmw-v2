@@ -204,17 +204,16 @@ function showToast(message) {
   showToast._timer = setTimeout(() => toastEl.classList.add("hidden"), 3000);
 }
 
-async function logActivity(eventType, itemName = null) {
-  try {
-    await supabase.from("activity_logs").insert([
-      {
-        event_type: eventType,
-        item_name: itemName
-      }
-    ]);
-  } catch (err) {
-    console.warn("Activity log skipped:", err);
-  }
+function logActivity(eventType, itemName = null) {
+  supabase
+    .from("activity_logs")
+    .insert([{ event_type: eventType, item_name: itemName }])
+    .then(({ error }) => {
+      if (error) console.warn("Activity log skipped:", error);
+    })
+    .catch((err) => {
+      console.warn("Activity log skipped:", err);
+    });
 }
 
 function saveCart() {
@@ -301,7 +300,6 @@ function extractStoragePath(publicUrl) {
 }
 
 function normalizeRow(row) {
-  // Trust Supabase sale_percent as source of truth; clear stale local override when DB is 0
   const hasDbSaleCol = Object.prototype.hasOwnProperty.call(row, "sale_percent");
   const dbSale = parseSalePercent(row.sale_percent);
   let salePercent = dbSale;
@@ -1068,8 +1066,8 @@ copyPaymentBtn?.addEventListener("click", async () => {
   }
 });
 
-// Order Request Submit -> Pre-filled WhatsApp Availability Check + Unique Code
-$("checkoutForm")?.addEventListener("submit", async function(e) {
+// Order Request Submit -> Direct App Jump (Mobile) + Availability Check Message
+$("checkoutForm")?.addEventListener("submit", function(e) {
   e.preventDefault();
 
   if (cart.length === 0) {
@@ -1077,8 +1075,7 @@ $("checkoutForm")?.addEventListener("submit", async function(e) {
     return;
   }
 
-  await loadProducts();
-  if (hasUnavailableCartItems()) {
+  if (hasLoadedRealCatalog && hasUnavailableCartItems()) {
     showToast("Remove unavailable shoes before requesting an order.");
     return;
   }
@@ -1092,7 +1089,8 @@ $("checkoutForm")?.addEventListener("submit", async function(e) {
   const itemsSummary = cart
     .map((item) => {
       const pricing = getCartItemPricing(item);
-      return `- ${pricing.name} | Size ${item.size} | Qty ${item.qty} | ${formatMWK(pricing.lineTotal)}`;
+      const saleTag = pricing.salePercent > 0 ? ` [${formatSaleLabel(pricing.salePercent)}]` : "";
+      return `- ${pricing.name} | Size ${item.size} | Qty ${item.qty}${saleTag} | ${formatMWK(pricing.lineTotal)}`;
     })
     .join("\n");
 
@@ -1113,17 +1111,30 @@ ${itemsSummary}
 
 Please confirm if my size(s) are in stock and share payment details. Thanks!`;
 
-  await logActivity("order_request", `${orderCode} | ${orderTotal}`);
+  logActivity("order_request", `${orderCode} | ${orderTotal}`);
 
-  const waUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
-  window.open(waUrl, "_blank", "noopener,noreferrer");
+  const encodedText = encodeURIComponent(message);
+  const waWebUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodedText}`;
+  const waAppUrl = `whatsapp://send?phone=${WHATSAPP_NUMBER}&text=${encodedText}`;
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   cart = [];
   saveCart();
   renderCart();
   this.reset();
   checkoutModal?.classList.add("hidden");
-  showToast(`Order ${orderCode} opened in WhatsApp`);
+  showToast(`Order ${orderCode} opening in WhatsApp`);
+
+  if (isMobile) {
+    window.location.href = waAppUrl;
+    setTimeout(() => {
+      if (!document.hidden) {
+        window.location.href = waWebUrl;
+      }
+    }, 1200);
+  } else {
+    window.open(waWebUrl, "_blank", "noopener,noreferrer");
+  }
 });
 
 // Realtime DB Sync
