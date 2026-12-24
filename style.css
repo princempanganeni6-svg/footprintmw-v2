@@ -697,6 +697,28 @@ body {
 .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
 
+/* High-contrast CTA for the WhatsApp order-request submit button */
+.checkout-submit-btn {
+  background: #ffffff;
+  color: #111111;
+  font-weight: 700;
+  font-size: 0.95rem;
+  border-radius: 10px;
+  padding: 0.9rem 1.25rem;
+  transition: opacity 0.2s ease, transform 0.15s ease;
+}
+
+.checkout-submit-btn:hover {
+  background: #ffffff;
+  color: #000000;
+  opacity: 0.92;
+}
+
+body:not(.dark-mode) .checkout-submit-btn {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
 .btn-danger {
   background: var(--danger);
   color: #ffffff;
@@ -961,9 +983,10 @@ body {
   font-size: 0.82rem;
   color: var(--muted);
   background: var(--surface);
-  padding: 0.7rem;
+  padding: 0.75rem;
   border-radius: 8px;
   border: 1px solid var(--border);
+  line-height: 1.45;
 }
 
 /* Toast & Utility */

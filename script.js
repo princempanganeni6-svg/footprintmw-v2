@@ -14,7 +14,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
 const PAYMENT_METHODS = {
   "Airtel Money": {
-    title: "Airtel Money Details",
+    title: "Airtel Money (Shared After Stock Check)",
     rows: [
       { label: "Number", value: "0996337374" },
       { label: "Account Name", value: "Prince Mpanganeni" }
@@ -22,7 +22,7 @@ const PAYMENT_METHODS = {
     copyText: "Airtel Money: 0996337374 (Prince Mpanganeni)"
   },
   "TNM Mpamba": {
-    title: "TNM Mpamba Details",
+    title: "TNM Mpamba (Shared After Stock Check)",
     rows: [
       { label: "Number", value: "0882818666" },
       { label: "Account Name", value: "Prince Mpanganeni" }
@@ -30,7 +30,7 @@ const PAYMENT_METHODS = {
     copyText: "TNM Mpamba: 0882818666 (Prince Mpanganeni)"
   },
   "Bank Transfer": {
-    title: "Bank Transfer Details",
+    title: "Bank Transfer (Shared After Stock Check)",
     rows: [
       { label: "Bank", value: "National Bank of Malawi" },
       { label: "Account Name", value: "Prince Mpanganeni" },
@@ -101,6 +101,12 @@ const copyPaymentBtn = $("copyPaymentBtn");
 // Helpers
 function formatMWK(amount) {
   return `MK ${Number(amount || 0).toLocaleString()}`;
+}
+
+function generateOrderCode() {
+  const stamp = Date.now().toString(36).toUpperCase().slice(-4);
+  const rand = Math.random().toString(36).toUpperCase().slice(2, 6);
+  return `FP-${stamp}${rand}`;
 }
 
 function parseSalePercent(raw) {
@@ -196,6 +202,19 @@ function showToast(message) {
   toastEl.classList.remove("hidden");
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => toastEl.classList.add("hidden"), 3000);
+}
+
+async function logActivity(eventType, itemName = null) {
+  try {
+    await supabase.from("activity_logs").insert([
+      {
+        event_type: eventType,
+        item_name: itemName
+      }
+    ]);
+  } catch (err) {
+    console.warn("Activity log skipped:", err);
+  }
 }
 
 function saveCart() {
@@ -445,7 +464,7 @@ async function loadProducts() {
 
     renderProducts();
     renderAdminList();
-    renderCart(); // Re-price any items already in the shopper's cart against live catalog
+    renderCart();
   } finally {
     isLoadingProducts = false;
     if (pendingCatalogReload) {
@@ -656,6 +675,7 @@ window.addToCart = function(productId) {
 
   saveCart();
   renderCart();
+  logActivity("add_to_cart", `${product.name} (Size ${selectedSize})`);
   showToast(`${product.name} (Size ${selectedSize}) added to cart`);
 };
 
@@ -689,7 +709,7 @@ function renderCart() {
 
   if (cartNoticeEl) {
     if (hasMissing) {
-      cartNoticeEl.textContent = "One or more shoes in your cart were removed or are unavailable. Remove them before checkout.";
+      cartNoticeEl.textContent = "One or more shoes in your cart were removed or are unavailable. Remove them before requesting an order.";
       cartNoticeEl.classList.remove("hidden");
     } else {
       cartNoticeEl.textContent = "";
@@ -1010,7 +1030,7 @@ $("adminToggleBtn")?.addEventListener("click", async () => {
 $("closeAdminBtn")?.addEventListener("click", () => adminModal?.classList.add("hidden"));
 
 $("cartToggleBtn")?.addEventListener("click", async () => {
-  await loadProducts(); // Refresh live prices/sales before opening cart
+  await loadProducts();
   cartDrawer?.classList.remove("hidden");
 });
 $("closeCartBtn")?.addEventListener("click", () => cartDrawer?.classList.add("hidden"));
@@ -1020,9 +1040,9 @@ $("openCheckoutBtn")?.addEventListener("click", async () => {
     showToast("Add a shoe to your cart first!");
     return;
   }
-  await loadProducts(); // Re-verify live prices before checkout
+  await loadProducts();
   if (hasUnavailableCartItems()) {
-    showToast("Remove unavailable shoes from your cart before checkout.");
+    showToast("Remove unavailable shoes from your cart before requesting an order.");
     cartDrawer?.classList.remove("hidden");
     return;
   }
@@ -1044,93 +1064,86 @@ copyPaymentBtn?.addEventListener("click", async () => {
     await navigator.clipboard.writeText(info.copyText);
     showToast(`${method} details copied`);
   } catch {
-    showToast("Could not copy automatically — select the number manually.");
+    showToast("Could not copy automatically");
   }
 });
 
-// Checkout -> Direct WhatsApp
+// Order Request Submit -> Pre-filled WhatsApp Availability Check + Unique Code
 $("checkoutForm")?.addEventListener("submit", async function(e) {
   e.preventDefault();
+
   if (cart.length === 0) {
     showToast("Your cart is empty.");
     return;
   }
 
-  await loadProducts(); // Final live price check before building WhatsApp order
+  await loadProducts();
   if (hasUnavailableCartItems()) {
-    showToast("Remove unavailable shoes from your cart before checkout.");
-    checkoutModal?.classList.add("hidden");
-    cartDrawer?.classList.remove("hidden");
+    showToast("Remove unavailable shoes before requesting an order.");
     return;
   }
 
-  const name = $("custName").value.trim();
-  const phone = $("custPhone").value.trim();
-  const location = $("custLocation").value.trim();
-  const method = $("payMethod").value;
-  const paymentInfo = PAYMENT_METHODS[method]?.copyText || method;
-  const orderRef = "FPMW-" + Math.floor(1000 + Math.random() * 9000);
-  const totalFormatted = formatMWK(getCartTotal());
+  const orderCode = generateOrderCode();
+  const fullName = $("custName")?.value.trim() || "";
+  const phoneNumber = $("custPhone")?.value.trim() || "";
+  const deliveryLocation = $("custLocation")?.value.trim() || "";
+  const paymentMethod = payMethodSelect?.value || "Airtel Money";
 
-  const itemsList = cart.map((item) => {
-    const pricing = getCartItemPricing(item);
-    const saleNote = pricing.salePercent > 0 ? ` [${formatSaleLabel(pricing.salePercent)}]` : "";
-    return `• ${pricing.name} (Size ${item.size}) x${item.qty}${saleNote} - ${formatMWK(pricing.lineTotal)}`;
-  }).join("\n");
+  const itemsSummary = cart
+    .map((item) => {
+      const pricing = getCartItemPricing(item);
+      return `- ${pricing.name} | Size ${item.size} | Qty ${item.qty} | ${formatMWK(pricing.lineTotal)}`;
+    })
+    .join("\n");
 
-  const message =
-    `*NEW ORDER - FOOTPRINTMW*\n` +
-    `Ref: ${orderRef}\n\n` +
-    `*Customer*\n` +
-    `Name: ${name}\n` +
-    `Phone: ${phone}\n` +
-    `Location: ${location}\n` +
-    `Payment Method: ${method}\n` +
-    `Payment Details: ${paymentInfo}\n\n` +
-    `*Items*\n${itemsList}\n\n` +
-    `*Total: ${totalFormatted}*\n\n` +
-    `I am attaching my proof of payment screenshot next.`;
+  const orderTotal = formatMWK(getCartTotal());
 
-  const whatsappURL = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
-  const waWindow = window.open(whatsappURL, "_blank", "noopener,noreferrer");
-  if (!waWindow) window.location.href = whatsappURL;
+  const message = `Hi FootprintMW! I'd like to request an order and confirm size availability before paying:
+
+*Order Ref:* ${orderCode}
+*Name:* ${fullName}
+*Phone:* ${phoneNumber}
+*Delivery Location:* ${deliveryLocation}
+*Preferred Payment:* ${paymentMethod}
+
+*Items:*
+${itemsSummary}
+
+*Order Total:* ${orderTotal}
+
+Please confirm if my size(s) are in stock and share payment details. Thanks!`;
+
+  await logActivity("order_request", `${orderCode} | ${orderTotal}`);
+
+  const waUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+  window.open(waUrl, "_blank", "noopener,noreferrer");
 
   cart = [];
   saveCart();
   renderCart();
   this.reset();
-  renderPaymentDetails();
   checkoutModal?.classList.add("hidden");
-  showToast(`Order ${orderRef} opened in WhatsApp. Attach your screenshot!`);
+  showToast(`Order ${orderCode} opened in WhatsApp`);
 });
 
-// Initial Session + Render
-const { data: initialAuth } = await supabase.auth.getSession();
-syncAdminAuthUI(initialAuth?.session || null);
-
-supabase.auth.onAuthStateChange((_event, nextSession) => {
-  syncAdminAuthUI(nextSession);
-});
-
-renderCart();
-renderPaymentDetails();
-await loadProducts();
-
-// Push admin inserts, edits, deletes, and sort_order changes to connected devices
+// Realtime DB Sync
 supabase
-  .channel("footprintmw-sneakers-live")
-  .on(
-    "postgres_changes",
-    { event: "*", schema: "public", table: "sneakers" },
-    () => {
-      scheduleLiveCatalogSync();
-    }
-  )
+  .channel("sneakers-realtime")
+  .on("postgres_changes", { event: "*", schema: "public", table: "sneakers" }, () => {
+    scheduleLiveCatalogSync();
+  })
   .subscribe();
 
-// Catch up phones that suspended WebSockets while locked or backgrounded
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    scheduleLiveCatalogSync();
-  }
+supabase.auth.onAuthStateChange((_event, session) => {
+  syncAdminAuthUI(session);
 });
+
+// Initial boot
+(async function init() {
+  const { data } = await supabase.auth.getSession();
+  syncAdminAuthUI(data?.session || null);
+  renderCart();
+  renderPaymentDetails();
+  await loadProducts();
+  logActivity("page_view", window.location.pathname || "/");
+})();

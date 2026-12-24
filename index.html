@@ -252,15 +252,15 @@
         <span>Total:</span>
         <strong id="cartTotal">MK 0</strong>
       </div>
-      <button id="openCheckoutBtn" class="btn-primary full-width">Proceed to Checkout</button>
+      <button id="openCheckoutBtn" class="btn-primary full-width">Request Order</button>
     </div>
   </div>
 
-  <!-- Checkout Modal -->
+  <!-- Order Request Modal -->
   <div id="checkoutModal" class="modal hidden">
     <div class="modal-content">
       <div class="modal-header">
-        <h2>Checkout</h2>
+        <h2>Order Request</h2>
         <button id="closeCheckoutBtn" class="close-btn">&times;</button>
       </div>
       <form id="checkoutForm" class="admin-form">
@@ -273,17 +273,17 @@
           <option value="Bank Transfer">Bank Transfer</option>
         </select>
 
-        <!-- Dynamic Payment Instructions Box -->
-        <div id="paymentDetailsBox" class="payment-details-box" aria-live="polite">
+        <!-- Payment details hidden until stock is confirmed in WhatsApp; IDs kept if script.js references them -->
+        <div id="paymentDetailsBox" class="payment-details-box hidden" aria-live="polite">
           <div class="payment-details-header">
-            <strong id="paymentMethodTitle">Airtel Money Details</strong>
+            <strong id="paymentMethodTitle">Payment Details</strong>
             <button type="button" id="copyPaymentBtn" class="copy-detail-btn">Copy</button>
           </div>
           <div id="paymentDetailsRows" class="payment-details-rows"></div>
         </div>
 
         <p class="checkout-note">
-          Clicking below opens WhatsApp with your order summary pre-filled. Just hit send and attach your proof of payment screenshot in the chat.
+          Clicking below opens WhatsApp with your order summary pre-filled. Please wait for us to confirm size availability before sending payment—we'll share payment details in the chat.
         </p>
 
         <div class="checkout-summary">
@@ -291,7 +291,7 @@
           <strong id="checkoutTotal">MK 0</strong>
         </div>
 
-        <button type="submit" class="btn-primary full-width">Order &amp; Send Proof on WhatsApp</button>
+        <button type="submit" id="whatsapp-checkout-btn" class="btn-primary full-width checkout-submit-btn">Confirm Availability on WhatsApp</button>
       </form>
     </div>
   </div>
